@@ -120,7 +120,15 @@ def get_draw(
     with _lock:
         draw = _snapshot.get("by_key", {}).get((g, target_date, t))
     if not draw:
-        raise HTTPException(status_code=404, detail="No draw data found for that game/date/time yet.")
+        # Outside the rolling cache window - fetch that exact date live from
+        # Game Park's own API, which retains history going back many months.
+        try:
+            draws = gamepark_api.fetch_single_date(g, target_date)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        draw = next((d for d in draws if d["time_slot"] == t), None)
+    if not draw:
+        raise HTTPException(status_code=404, detail="No draw data found for that game/date/time.")
     return draw
 
 

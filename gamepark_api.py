@@ -97,6 +97,20 @@ def fetch_draws(game: str, from_date: str, to_date: str) -> list[dict]:
     return results
 
 
+_history_cache: dict[tuple[str, str], list[dict]] = {}
+
+
+def fetch_single_date(game: str, date: str) -> list[dict]:
+    """Fetches (and caches in-process) all draws for one game on one exact date.
+    Used for on-demand lookups of dates outside the rolling snapshot window -
+    Game Park's own API retains history going back many months, so there's no
+    need to pre-cache more than a short recent window ourselves."""
+    key = (game, date)
+    if key not in _history_cache:
+        _history_cache[key] = fetch_draws(game, date, date)
+    return _history_cache[key]
+
+
 def build_snapshot(days_back: int = 10) -> dict:
     """Fetches recent draws for every game and returns a cache keyed by
     (game, date, time_slot), plus a 'latest' entry per game."""
