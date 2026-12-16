@@ -61,10 +61,37 @@ uvicorn app:app --host 0.0.0.0 --port 8000
    - Start command: `uvicorn app:app --host 0.0.0.0 --port $PORT`
 3. No other setup needed - the public API requires no credentials.
 
-## Wiring into the Qcontact AI Model (next step, after today)
+## Wiring into the Qcontact AI Model
 
-Add a Function to the Game Park AI Model that calls `GET /draw` or
-`GET /draw/latest` on this service's public URL with the game/day/time the
-customer asked about, and have the AI read the `numbers` field back to the
-customer. Keep the system prompt's existing guardrail ("don't guess, hand
-off to an agent if unsure") for anything this API returns a 404/error for.
+Qcontact's AI Functions run in a sandbox that cannot make outbound HTTP
+calls to external domains (confirmed by testing - the request never reaches
+this server's logs, and the call fails with no catchable error, even inside
+a try/catch). So instead of the AI calling this API live during a chat, this
+service pushes results the other way:
+
+On every refresh cycle, after updating its own cache, the service also signs
+in to Qcontact and PATCHes a Knowledgebase Article's `chat_content` field
+with a plain-text summary of the latest draws. The Game Park AI Model's
+existing knowledge-base search picks this up automatically, the same way it
+finds any other KB article - no Function, no Entity, no Workflow needed on
+Qcontact's side.
+
+### Required environment variables (set in Render's dashboard, not in code)
+
+- `QCONTACT_BASE_URL` - e.g. `https://gamepark.qcontact.com`
+- `QCONTACT_EMAIL` / `QCONTACT_PASSWORD` - login for a Qcontact user that can
+  edit Knowledgebase Articles. Ideally a dedicated API/service user rather
+  than a real person's login.
+- `QCONTACT_KB_ARTICLE_ID` - the ID of the "Game Park - Latest Draw Results"
+  article (already created: `41220039158`, Brand = Help Centre).
+
+If these aren't set, or the push fails for any reason, `/health` reports it
+under `last_qcontact_push_error` - the rest of the API keeps working
+regardless, since the push failure is caught separately from the draw-data
+refresh.
+
+### On the Qcontact side
+
+Nothing else needed - the AI Model's system prompt should simply be told it
+can find current draw results in the knowledge base (and to defer to an
+agent if the specific game/day/time asked about isn't covered).

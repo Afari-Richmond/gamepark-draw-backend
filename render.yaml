@@ -9,3 +9,11 @@ services:
         value: "15"
       - key: DAYS_BACK
         value: "10"
+      - key: QCONTACT_BASE_URL
+        value: "https://gamepark.qcontact.com"
+      - key: QCONTACT_EMAIL
+        sync: false
+      - key: QCONTACT_PASSWORD
+        sync: false
+      - key: QCONTACT_KB_ARTICLE_ID
+        value: "41220039158"

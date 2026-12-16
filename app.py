@@ -25,6 +25,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, HTTPException, Query
 
 import gamepark_api
+import qcontact_push
 
 REFRESH_INTERVAL_MINUTES = int(os.environ.get("REFRESH_INTERVAL_MINUTES", "15"))
 DAYS_BACK = int(os.environ.get("DAYS_BACK", "10"))
@@ -35,10 +36,11 @@ _lock = threading.Lock()
 _snapshot: dict = {}
 _last_refreshed: float | None = None
 _last_error: str | None = None
+_last_qcontact_push_error: str | None = None
 
 
 def refresh():
-    global _snapshot, _last_refreshed, _last_error
+    global _snapshot, _last_refreshed, _last_error, _last_qcontact_push_error
     try:
         snapshot = gamepark_api.build_snapshot(days_back=DAYS_BACK)
         with _lock:
@@ -48,6 +50,16 @@ def refresh():
     except Exception as exc:  # keep serving stale data rather than crash
         with _lock:
             _last_error = str(exc)
+        return
+
+    try:
+        text = qcontact_push.format_draw_results_text(snapshot)
+        qcontact_push.update_kb_article(text)
+        with _lock:
+            _last_qcontact_push_error = None
+    except Exception as exc:  # KB push failing shouldn't take the API down
+        with _lock:
+            _last_qcontact_push_error = str(exc)
 
 
 scheduler = BackgroundScheduler()
@@ -68,6 +80,7 @@ def health():
             "last_refreshed_unix": _last_refreshed,
             "last_error": _last_error,
             "cached_draws": len(_snapshot.get("by_key", {})),
+            "last_qcontact_push_error": _last_qcontact_push_error,
         }
 
 
