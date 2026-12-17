@@ -118,15 +118,28 @@ def upsert_draw_entity(draw: dict) -> None:
         return
 
     resp = _request("POST", base, json={"fields": fields})
+    if resp.status_code == 422 and "has already been taken" in resp.text:
+        # Created in a previous process lifetime (e.g. before a restart wiped
+        # _entity_id_cache) - there's no search API to recover its id, so
+        # just leave the existing record as-is rather than failing the push.
+        return
     resp.raise_for_status()
     _entity_id_cache[lookup_key] = resp.json()["id"]
 
 
 def upsert_draw_entities(snapshot: dict) -> None:
     """Upserts every draw currently in the snapshot's rolling cache window
-    into the Draw Result entity."""
+    into the Draw Result entity. One draw's failure doesn't block the rest -
+    the first error encountered (if any) is raised after the loop completes."""
+    first_error: Exception | None = None
     for draw in snapshot.get("by_key", {}).values():
-        upsert_draw_entity(draw)
+        try:
+            upsert_draw_entity(draw)
+        except Exception as exc:  # noqa: BLE001 - collect and keep going
+            if first_error is None:
+                first_error = exc
+    if first_error is not None:
+        raise first_error
 
 
 def format_draw_results_text(snapshot: dict) -> str:
