@@ -20,6 +20,7 @@ QCONTACT_BASE_URL = os.environ.get("QCONTACT_BASE_URL", "https://gamepark.qconta
 QCONTACT_EMAIL = os.environ.get("QCONTACT_EMAIL", "")
 QCONTACT_PASSWORD = os.environ.get("QCONTACT_PASSWORD", "")
 QCONTACT_KB_ARTICLE_ID = os.environ.get("QCONTACT_KB_ARTICLE_ID", "")
+QCONTACT_DRAW_ENTITY_TYPE = os.environ.get("QCONTACT_DRAW_ENTITY_TYPE", "c__drawresultstaging")
 
 _lock = threading.Lock()
 _auth_headers: dict | None = None
@@ -65,6 +66,67 @@ def update_kb_article(text: str) -> None:
         headers = _get_auth_headers(force_refresh=True)
         resp = requests.patch(url, json=body, headers=headers, timeout=15)
     resp.raise_for_status()
+
+
+def draw_lookup_key(draw: dict) -> str:
+    return f"{draw['game']}|{draw['date']}|{draw['time_slot']}"
+
+
+def _draw_fields(draw: dict) -> dict:
+    return {
+        "c__lookup_key": draw_lookup_key(draw),
+        "c__game": draw["game"],
+        "c__draw_date": draw["date"],
+        "c__time_slot": draw["time_slot"],
+        "c__draw_number": str(draw["draw_number"]),
+        "c__numbers": ",".join(str(n) for n in draw["numbers"]),
+        "c__gold_ball": draw.get("gold_ball") or "",
+    }
+
+
+def _request(method: str, url: str, **kwargs) -> requests.Response:
+    headers = _get_auth_headers()
+    resp = requests.request(method, url, headers=headers, timeout=15, **kwargs)
+    if resp.status_code == 401:
+        headers = _get_auth_headers(force_refresh=True)
+        resp = requests.request(method, url, headers=headers, timeout=15, **kwargs)
+    return resp
+
+
+# Qcontact's public REST API has no list/search-by-field endpoint for custom
+# entities (only get/patch/delete/create by numeric id), so there's no way to
+# ask the API "does a record with this lookup_key already exist". Instead we
+# remember the id we got back the first time we created each lookup_key, and
+# reuse it on every later refresh. This only needs to survive for the life of
+# one running process - a restart just means that cycle's already-pushed
+# draws get recreated once under the same lookup_key rather than updated in
+# place, which is harmless for this read-mostly staging record store.
+_entity_id_cache: dict[str, int] = {}
+
+
+def upsert_draw_entity(draw: dict) -> None:
+    """Creates or updates one draw result in the Qcontact Draw Result entity,
+    keyed by lookup_key (game|date|time_slot)."""
+    base = f"{QCONTACT_BASE_URL}/api/v2/entities/{QCONTACT_DRAW_ENTITY_TYPE}"
+    fields = _draw_fields(draw)
+    lookup_key = fields["c__lookup_key"]
+
+    entity_id = _entity_id_cache.get(lookup_key)
+    if entity_id is not None:
+        resp = _request("PATCH", f"{base}/{entity_id}", json={"fields": fields})
+        resp.raise_for_status()
+        return
+
+    resp = _request("POST", base, json={"fields": fields})
+    resp.raise_for_status()
+    _entity_id_cache[lookup_key] = resp.json()["id"]
+
+
+def upsert_draw_entities(snapshot: dict) -> None:
+    """Upserts every draw currently in the snapshot's rolling cache window
+    into the Draw Result entity."""
+    for draw in snapshot.get("by_key", {}).values():
+        upsert_draw_entity(draw)
 
 
 def format_draw_results_text(snapshot: dict) -> str:

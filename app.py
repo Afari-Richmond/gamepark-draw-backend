@@ -55,9 +55,10 @@ def refresh():
     try:
         text = qcontact_push.format_draw_results_text(snapshot)
         qcontact_push.update_kb_article(text)
+        qcontact_push.upsert_draw_entities(snapshot)
         with _lock:
             _last_qcontact_push_error = None
-    except Exception as exc:  # KB push failing shouldn't take the API down
+    except Exception as exc:  # KB/entity push failing shouldn't take the API down
         with _lock:
             _last_qcontact_push_error = str(exc)
 
@@ -127,6 +128,11 @@ def get_draw(
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc))
         draw = next((d for d in draws if d["time_slot"] == t), None)
+        if draw:
+            try:
+                qcontact_push.upsert_draw_entity(draw)
+            except Exception:
+                pass  # best-effort; don't fail the lookup over a push error
     if not draw:
         raise HTTPException(status_code=404, detail="No draw data found for that game/date/time.")
     return draw
