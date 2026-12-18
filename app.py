@@ -10,7 +10,10 @@ ENDPOINTS:
   GET /health
   GET /draw?game=pick4&date=2026-12-15&time=morning
   GET /draw?game=pick4&day=sat&time=9pm        (resolves to the most recent matching date)
-  GET /draw/latest?game=pick4
+  GET /draw/day?date=2026-12-15                (all draws that day; omit game for both)
+  GET /draw/day?day=sat&game=pick4             (all of one game's draws that day)
+  GET /draw/latest                             (latest draw for both pick1 and pick4)
+  GET /draw/latest?game=pick4                  (latest draw for one game)
   POST /refresh   (manual trigger, normally runs on a schedule)
 """
 
@@ -138,13 +141,76 @@ def get_draw(
     return draw
 
 
+@app.get("/draw/day")
+def get_draw_day(
+    game: Optional[str] = Query(None, description="pick1 or pick4; omit for both games"),
+    date: Optional[str] = Query(None, description="YYYY-MM-DD; use this or day, not both"),
+    day: Optional[str] = Query(None, description="day of the week, e.g. saturday or sat"),
+):
+    if date:
+        target_date = date
+    elif day:
+        weekday = gamepark_api.normalize_day(day)
+        if weekday is None:
+            raise HTTPException(status_code=400, detail=f"Unknown day '{day}'.")
+        target_date = gamepark_api.most_recent_date_for_weekday(weekday)
+    else:
+        raise HTTPException(status_code=400, detail="Provide either 'date' or 'day'.")
+
+    if game:
+        g = gamepark_api.normalize_game(game)
+        if not g:
+            raise HTTPException(status_code=400, detail=f"Unknown game '{game}'. Expected pick1 or pick4.")
+        games_to_fetch = [g]
+    else:
+        games_to_fetch = gamepark_api.GAMES
+
+    draws = []
+    for g in games_to_fetch:
+        with _lock:
+            cached = [
+                d for (gm, dt, _t), d in _snapshot.get("by_key", {}).items()
+                if gm == g and dt == target_date
+            ]
+        if cached:
+            draws.extend(cached)
+        else:
+            try:
+                fetched = gamepark_api.fetch_single_date(g, target_date)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=str(exc))
+            for d in fetched:
+                try:
+                    qcontact_push.upsert_draw_entity(d)
+                except Exception:
+                    pass
+            draws.extend(fetched)
+
+    if not draws:
+        raise HTTPException(status_code=404, detail="No draw data found for that date.")
+
+    def sort_key(d):
+        order = gamepark_api.TIME_SLOT_ORDER
+        return (d["game"], order.index(d["time_slot"]) if d["time_slot"] in order else 99)
+
+    draws.sort(key=sort_key)
+    return {"date": target_date, "draws": draws}
+
+
 @app.get("/draw/latest")
-def get_latest(game: str = Query(..., description="pick1 or pick4")):
-    g = gamepark_api.normalize_game(game)
-    if not g:
-        raise HTTPException(status_code=400, detail=f"Unknown game '{game}'. Expected pick1 or pick4.")
+def get_latest(game: Optional[str] = Query(None, description="pick1 or pick4; omit for both games")):
+    if game:
+        g = gamepark_api.normalize_game(game)
+        if not g:
+            raise HTTPException(status_code=400, detail=f"Unknown game '{game}'. Expected pick1 or pick4.")
+        with _lock:
+            draw = _snapshot.get("latest", {}).get(g)
+        if not draw:
+            raise HTTPException(status_code=404, detail="No draw data cached yet.")
+        return draw
+
     with _lock:
-        draw = _snapshot.get("latest", {}).get(g)
-    if not draw:
+        latest = dict(_snapshot.get("latest", {}))
+    if not latest:
         raise HTTPException(status_code=404, detail="No draw data cached yet.")
-    return draw
+    return {"latest": latest}

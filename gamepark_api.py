@@ -30,6 +30,8 @@ TIME_ALIASES = {
     "9pm": "NIGHT", "21:00": "NIGHT", "night": "NIGHT",
 }
 
+TIME_SLOT_ORDER = ["MORNING", "AFTERNOON", "MID-AFTERNOON", "EVENING", "NIGHT"]
+
 # Python's date.weekday(): Monday=0 .. Sunday=6
 DAY_ALIASES = {
     "monday": 0, "mon": 0,
