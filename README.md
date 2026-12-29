@@ -71,10 +71,14 @@ service pushes results the other way:
 
 On every refresh cycle, after updating its own cache, the service also signs
 in to Qcontact and PATCHes a Knowledgebase Article's `chat_content` field
-with a plain-text summary of the latest draws. The Game Park AI Model's
-existing knowledge-base search picks this up automatically, the same way it
-finds any other KB article - no Function, no Entity, no Workflow needed on
-Qcontact's side.
+with a plain-text summary of the latest draws, plus a short recent-history
+section (last 3 calendar days per game, see `format_draw_results_text` in
+`qcontact_push.py`). The history section exists because the AI Model has no
+way to make a live call back into this service during a chat - anything it
+needs to answer "what came out yesterday"-style questions has to already be
+sitting in this text. The Game Park AI Model's existing knowledge-base
+search picks the article up automatically, the same way it finds any other
+KB article - no Function, no Entity, no Workflow needed on Qcontact's side.
 
 ### Required environment variables (set in Render's dashboard, not in code)
 

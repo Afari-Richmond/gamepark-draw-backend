@@ -142,11 +142,25 @@ def upsert_draw_entities(snapshot: dict) -> None:
         raise first_error
 
 
-def format_draw_results_text(snapshot: dict) -> str:
-    """Builds a readable summary of the latest draw per game from the
-    gamepark_api snapshot structure (see gamepark_api.build_snapshot)."""
+_TIME_SLOT_RECENCY = ["NIGHT", "EVENING", "MID-AFTERNOON", "AFTERNOON", "MORNING"]
+
+
+def format_draw_results_text(snapshot: dict, history_days: int = 3) -> str:
+    """Builds a readable summary of the latest draw per game, plus a short
+    recent history, from the gamepark_api snapshot structure (see
+    gamepark_api.build_snapshot).
+
+    The AI Model can only answer from this text - it has no way to make a
+    live outbound call from inside Qcontact - so "what came out yesterday"
+    needs its answer sitting here already, not just the single latest draw
+    per game. history_days controls how many of the most recent calendar
+    days get included; keep it small so the KB article stays short enough
+    for the model to read reliably.
+    """
     lines = ["Game Park draw results (auto-updated periodically):", ""]
     latest = snapshot.get("latest", {})
+    by_key = snapshot.get("by_key", {})
+
     for game in ("PICK4", "PICK1"):
         draw = latest.get(game)
         if not draw:
@@ -158,6 +172,21 @@ def format_draw_results_text(snapshot: dict) -> str:
             f"({draw['time_slot']} slot, draw #{draw['draw_number']}) "
             f"with numbers {nums}{gold}."
         )
+
+    recent_dates = sorted({date for (_game, date, _slot) in by_key.keys()}, reverse=True)[:history_days]
+    if recent_dates:
+        lines.append("")
+        lines.append(f"Recent draw history (last {len(recent_dates)} days, most recent day first):")
+        time_order = {slot: i for i, slot in enumerate(_TIME_SLOT_RECENCY)}
+        for date in recent_dates:
+            day_draws = [draw for (_game, dt, _slot), draw in by_key.items() if dt == date]
+            day_draws.sort(key=lambda d: (d["game"], time_order.get(d["time_slot"], 99)))
+            lines.append(f"- {date}:")
+            for draw in day_draws:
+                nums = ", ".join(str(n) for n in draw["numbers"])
+                gold = f" (Gold Ball: {draw['gold_ball']})" if draw.get("gold_ball") else ""
+                lines.append(f"  - {draw['game']} {draw['time_slot']}: {nums}{gold}")
+
     lines.append("")
     lines.append(
         "If a customer asks about a game/day/time not listed above, say you "
